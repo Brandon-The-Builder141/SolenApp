@@ -223,6 +223,42 @@ export function mergeMemoryCandidates(
   return merged;
 }
 
+const STALE_EPISODIC_MS = 14 * 24 * 60 * 60 * 1000;
+
+export interface ArchiveStaleEpisodicResult {
+  items: LocalMemoryItem[];
+  archivedCount: number;
+}
+
+/**
+ * Episodic candidates never auto-save (see memory-classifier.ts), so an episodic memory the user
+ * never reviews sits "pending" forever. After two weeks of no review it is auto-dismissed — still
+ * visible and restorable in the Memory tab, just no longer cluttering the review queue indefinitely.
+ */
+export function archiveStaleEpisodicMemories(
+  items: LocalMemoryItem[],
+  nowMs = Date.now()
+): ArchiveStaleEpisodicResult {
+  let archivedCount = 0;
+  const next = items.map((item) => {
+    if (
+      item.tier !== "episodic" ||
+      item.status !== "pending" ||
+      nowMs - new Date(item.createdAt).getTime() < STALE_EPISODIC_MS
+    ) {
+      return item;
+    }
+    archivedCount += 1;
+    return {
+      ...item,
+      status: "dismissed" as const,
+      dismissedAt: new Date(nowMs).toISOString(),
+      reason: "Auto-archived: an episodic note that sat unreviewed for two weeks.",
+    };
+  });
+  return { items: archivedCount > 0 ? next : items, archivedCount };
+}
+
 export function localMemoryContext(
   items: LocalMemoryItem[],
   limit = 10,

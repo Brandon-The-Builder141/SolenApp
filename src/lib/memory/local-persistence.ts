@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import {
+  archiveStaleEpisodicMemories,
   isLocalMemoryItem,
   mergeMemoryCandidates,
   type LocalMemoryItem,
@@ -35,13 +36,21 @@ async function writeStore(items: LocalMemoryItem[]) {
   );
 }
 
+/** Reads the store and auto-archives stale unreviewed episodic items in the same pass. */
+async function readAndArchiveStore(): Promise<LocalMemoryItem[]> {
+  const current = await readStore();
+  const { items, archivedCount } = archiveStaleEpisodicMemories(current);
+  if (archivedCount > 0) await writeStore(items);
+  return items;
+}
+
 export async function listPersistedLocalMemories() {
-  return readStore();
+  return withLocalFileLock(storePath(), readAndArchiveStore);
 }
 
 export async function ingestPersistedMemoryCandidates(candidates: MemoryCandidate[]) {
   return withLocalFileLock(storePath(), async () => {
-    const items = mergeMemoryCandidates(await readStore(), candidates);
+    const items = mergeMemoryCandidates(await readAndArchiveStore(), candidates);
     await writeStore(items);
     return items;
   });

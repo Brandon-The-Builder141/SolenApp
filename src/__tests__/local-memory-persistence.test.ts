@@ -112,6 +112,29 @@ describe("local memory persistence", () => {
     expect(final.some((item) => item.statement.includes("beta"))).toBe(true);
   });
 
+  it("auto-archives a stale unreviewed episodic memory when the store is read", async () => {
+    const analysis = classifyMemoryFromUserMessage(
+      "Yesterday I finished the migration script.",
+      FIRST
+    );
+    const [item] = await ingestPersistedMemoryCandidates(analysis.candidates);
+    expect(item).toMatchObject({ tier: "episodic", status: "pending" });
+
+    const stillPending = await listPersistedLocalMemories();
+    expect(stillPending[0].status).toBe("pending");
+
+    await mkdir(STORE_DIR, { recursive: true });
+    const raw = JSON.parse(await readFile(path.join(STORE_DIR, "memories.json"), "utf8"));
+    raw.items[0].createdAt = new Date(
+      new Date(FIRST).getTime() - 15 * 24 * 60 * 60 * 1000
+    ).toISOString();
+    await writeFile(path.join(STORE_DIR, "memories.json"), JSON.stringify(raw), "utf8");
+
+    const archived = await listPersistedLocalMemories();
+    expect(archived[0].status).toBe("dismissed");
+    expect(archived[0].reason).toContain("Auto-archived");
+  });
+
   it("rejects malformed persisted data instead of overwriting it", async () => {
     await mkdir(STORE_DIR, { recursive: true });
     await writeFile(path.join(STORE_DIR, "memories.json"), '{"version":1,"items":[{}]}', "utf8");
