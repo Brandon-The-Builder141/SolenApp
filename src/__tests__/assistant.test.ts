@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAssistantBudget, prepareAssistantInput } from "@/lib/ai/budget";
 import { generateAssistantReply } from "@/lib/ai/assistant";
 import { localAssistantFallback } from "@/lib/ai/fallback";
@@ -44,13 +47,20 @@ vi.mock("@/lib/ai/ollama", () => ({
 }));
 
 const ORIGINAL_ENV = { ...process.env };
+let costDir: string;
 
-afterEach(() => {
+beforeEach(async () => {
+  costDir = await mkdtemp(path.join(os.tmpdir(), "solen-assistant-cost-"));
+  process.env.SOLEN_COST_STORE_DIR = costDir;
+});
+
+afterEach(async () => {
   process.env = { ...ORIGINAL_ENV };
   resetAssistantRateLimitsForTests();
   resetBackendHealthForTests();
   responseCreateMock.mockClear();
   ollamaMock.mockClear();
+  await rm(costDir, { recursive: true, force: true });
 });
 
 describe("assistantRequestSchema", () => {

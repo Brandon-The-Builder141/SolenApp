@@ -6,6 +6,7 @@ import { generateWithOpenAI, type OpenAIUsage } from "@/lib/ai/openai";
 import { generateWithOllama, type OllamaUsage } from "@/lib/ai/ollama";
 import { generateWithOpenRouter, type OpenRouterUsage } from "@/lib/ai/openrouter";
 import { logProviderEvent } from "@/lib/ai/provider-log";
+import { recordUsageEvent } from "@/lib/ai/cost-tracking";
 import {
   backendHealthStatus,
   isBackendHealthy,
@@ -299,6 +300,9 @@ ${toolResult.content}`
       maxOutputTokens: prepared.budget.maxOutputTokens,
       model: model ?? route?.model,
     });
+    await recordUsageEvent({ provider: "ollama", model: result.model, usage: result.usage }).catch(
+      () => {}
+    );
 
     return {
       mode: "provider",
@@ -377,6 +381,7 @@ ${toolResult.content}`
       );
       throw callError;
     }
+    await recordUsageEvent({ provider, model: result.model, usage: result.usage }).catch(() => {});
 
     return {
       mode: "provider",
@@ -404,6 +409,11 @@ ${toolResult.content}`
           maxOutputTokens: prepared.budget.maxOutputTokens,
           env,
         });
+        await recordUsageEvent({
+          provider: "openrouter",
+          model: result.model,
+          usage: result.usage,
+        }).catch(() => {});
 
         return {
           mode: "provider",

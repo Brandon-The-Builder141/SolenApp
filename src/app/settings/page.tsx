@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { AiSettingsPanel } from "@/components/settings/ai-settings-panel";
+import { CostPanel } from "@/components/settings/cost-panel";
 import { ConnectionsPanel } from "@/components/settings/connections-panel";
 import { SchedulesPanel } from "@/components/settings/schedules-panel";
 import { ThemeSettingsPanel } from "@/components/settings/theme-settings-panel";
@@ -30,6 +31,7 @@ export default async function SettingsPage() {
         </header>
 
         <ThemeSettingsPanel />
+        <CostPanel />
         <SchedulesPanel />
         <AiSettingsPanel
           openaiConfigured={Boolean(env?.OPENAI_API_KEY)}
