@@ -456,6 +456,46 @@ export function ChatView() {
       transitionTo("happy", 1800);
     }
 
+    function showAutonomyMessages(messages: { topic: string; content: string }[]) {
+      setMessages((current) => [
+        ...current,
+        ...messages.map((message) => ({
+          role: "assistant" as const,
+          content: message.content,
+          toolReceipts: [
+            {
+              name: "autonomy_proactive_message",
+              input: { topic: message.topic },
+              ok: true,
+              summary: `Reached out about ${message.topic}.`,
+              content: message.content,
+            },
+          ],
+        })),
+      ]);
+      setStatusNote(
+        messages.length === 1
+          ? `Solen reached out about ${messages[0].topic}.`
+          : `Solen reached out about ${messages.length} things.`
+      );
+      transitionTo("talking", 1800);
+    }
+
+    async function drainAutonomyMessages() {
+      const response = await fetch("/api/autonomy/notifications", { method: "POST" }).catch(
+        () => null
+      );
+      if (!response?.ok || cancelled) return;
+
+      const data = (await response.json().catch(() => ({}))) as {
+        messages?: { topic: string; content: string }[];
+      };
+      const messages = data.messages ?? [];
+      if (messages.length === 0) return;
+
+      if (!cancelled) showAutonomyMessages(messages);
+    }
+
     async function drainScheduleNotifications() {
       const response = await fetch("/api/schedules/notifications", { method: "POST" }).catch(
         () => null
@@ -476,12 +516,26 @@ export function ChatView() {
       await drainScheduleNotifications();
     }
 
+    // Electron polls this same endpoint every 3 minutes for tray-only presence;
+    // the web app runs the identical cadence so autonomy works without the desktop wrapper.
+    async function tickAutonomy() {
+      const response = await fetch("/api/autonomy/tick", { method: "POST" }).catch(() => null);
+      if (!response?.ok || cancelled) return;
+
+      await drainAutonomyMessages();
+    }
+
     void tickSchedules();
+    void tickAutonomy();
     const interval = window.setInterval(() => void tickSchedules(), 30_000);
+    const autonomyTickInterval = window.setInterval(() => void tickAutonomy(), 3 * 60_000);
+    const autonomyDrainInterval = window.setInterval(() => void drainAutonomyMessages(), 30_000);
 
     return () => {
       cancelled = true;
       window.clearInterval(interval);
+      window.clearInterval(autonomyTickInterval);
+      window.clearInterval(autonomyDrainInterval);
     };
   }, [transitionTo]);
 

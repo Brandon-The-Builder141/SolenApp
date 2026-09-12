@@ -1,6 +1,7 @@
 import {
   evaluatePressureProposal,
   ingestPressureSignal,
+  recordPressureContribution,
   tickPressure,
   type QuietHours,
 } from "./pressure";
@@ -12,7 +13,9 @@ import {
 } from "./signal-adapters";
 import { loadPressureState, savePressureState, withAutonomyLock } from "./local-store";
 import { loadAutonomyEvidence, type AutonomyEvidence } from "./evidence-store";
-import { appendAutonomyLog } from "./observation-log";
+import { appendAutonomyLog, type AutonomyDeliveryLog } from "./observation-log";
+import { generateProactiveMessage, type GenerateFn } from "./message-generator";
+import { enqueueAutonomyMessage } from "./outbox";
 
 export const DEFAULT_AUTONOMY_QUIET_HOURS: QuietHours = { startHour: 23, endHour: 7 };
 export interface AutonomyDecisionLog {
@@ -35,6 +38,8 @@ export async function runAutonomyTick(
     quietHours?: QuietHours;
     loadEvidence?: () => Promise<AutonomyEvidence>;
     log?: (entry: AutonomyDecisionLog) => void;
+    generateMessage?: GenerateFn;
+    enqueueMessage?: typeof enqueueAutonomyMessage;
   } = {}
 ) {
   let stage = "acquire_pressure_lock";
@@ -75,6 +80,7 @@ export async function runAutonomyTick(
       const decisions: AutonomyDecisionLog[] = [...byTopic.values()].map((candidate) => {
         const decision = evaluatePressureProposal(state, candidate.proposal, nowMs, {
           quietHours: options.quietHours ?? DEFAULT_AUTONOMY_QUIET_HOURS,
+          lastUserActivityMs: evidence.reminders.lastInteractionAtMs,
         });
         return {
           event: decision.allowed ? "autonomy.would_notify" : "autonomy.suppressed",
@@ -90,11 +96,71 @@ export async function runAutonomyTick(
           evidenceReason: candidate.evidence.reason,
         };
       });
+      stage = "generate_and_deliver";
+      const deliveryLogs: AutonomyDeliveryLog[] = [];
+      for (const decision of decisions) {
+        if (decision.event !== "autonomy.would_notify") continue;
+        const candidate = byTopic.get(JSON.stringify([decision.bucket, decision.topic]));
+        if (!candidate) continue;
+        try {
+          const recentUserMessages = evidence.messages
+            .filter((message) => message.role === "user")
+            .slice(-8)
+            .map((message) => message.content);
+          const content = await generateProactiveMessage(
+            {
+              topic: decision.topic,
+              bucket: decision.bucket,
+              evidenceReason: decision.evidenceReason,
+              recentUserMessages,
+            },
+            options.generateMessage ? { generate: options.generateMessage } : {}
+          );
+          if (content) {
+            state = recordPressureContribution(state, candidate.proposal, nowMs);
+            await (options.enqueueMessage ?? enqueueAutonomyMessage)({
+              topic: decision.topic,
+              bucket: decision.bucket,
+              content,
+              createdAtMs: nowMs,
+            });
+            deliveryLogs.push({
+              event: "autonomy.delivered",
+              observationOnly: false,
+              timestampMs: nowMs,
+              topic: decision.topic,
+              bucket: decision.bucket,
+              contentKey: decision.contentKey,
+            });
+          } else {
+            deliveryLogs.push({
+              event: "autonomy.generation_rejected",
+              observationOnly: true,
+              timestampMs: nowMs,
+              topic: decision.topic,
+              bucket: decision.bucket,
+              contentKey: decision.contentKey,
+              reason: "failed the proactive-message quality filter twice",
+            });
+          }
+        } catch (genError) {
+          deliveryLogs.push({
+            event: "autonomy.generation_failed",
+            observationOnly: true,
+            timestampMs: nowMs,
+            topic: decision.topic,
+            bucket: decision.bucket,
+            contentKey: decision.contentKey,
+            reason: genError instanceof Error ? genError.message : "generation failed",
+          });
+        }
+      }
       stage = "save_pressure_state";
       await savePressureState(state);
       stage = "persist_observation_log";
       await appendAutonomyLog([
         ...decisions,
+        ...deliveryLogs,
         {
           event: "autonomy.tick_completed",
           observationOnly: true,
@@ -105,7 +171,13 @@ export async function runAutonomyTick(
       ]);
       for (const decision of decisions)
         (options.log ?? ((entry) => console.log(JSON.stringify(entry))))(decision);
-      return { observationOnly: true, candidates: candidates.length, decisions };
+      const delivered = deliveryLogs.filter((entry) => entry.event === "autonomy.delivered").length;
+      return {
+        observationOnly: delivered === 0,
+        candidates: candidates.length,
+        decisions,
+        delivered,
+      };
     });
   } catch (cause) {
     throw Object.assign(new Error("Autonomy observation failed", { cause }), { stage });

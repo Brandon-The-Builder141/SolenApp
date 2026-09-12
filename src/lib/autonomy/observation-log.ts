@@ -3,8 +3,19 @@ import path from "node:path";
 import { autonomyDirectory, withAutonomyLock } from "./local-store";
 import type { AutonomyDecisionLog } from "./tick";
 
+export interface AutonomyDeliveryLog {
+  event: "autonomy.delivered" | "autonomy.generation_rejected" | "autonomy.generation_failed";
+  observationOnly: boolean;
+  timestampMs: number;
+  topic: string;
+  bucket: string;
+  contentKey: string;
+  reason?: string;
+}
+
 export type ObservationLogEntry =
   | AutonomyDecisionLog
+  | AutonomyDeliveryLog
   | {
       event: "autonomy.tick_completed" | "autonomy.tick_failed";
       observationOnly: true;

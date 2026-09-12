@@ -6,6 +6,12 @@ import { generateWithOpenAI, type OpenAIUsage } from "@/lib/ai/openai";
 import { generateWithOllama, type OllamaUsage } from "@/lib/ai/ollama";
 import { generateWithOpenRouter, type OpenRouterUsage } from "@/lib/ai/openrouter";
 import { logProviderEvent } from "@/lib/ai/provider-log";
+import {
+  backendHealthStatus,
+  isBackendHealthy,
+  markBackendUnhealthy,
+  type CloudProvider,
+} from "@/lib/ai/backend-health";
 import { readServerEnv } from "@/lib/env";
 import {
   detectReadOnlyToolIntent,
@@ -13,6 +19,7 @@ import {
   type ToolExecution,
 } from "@/lib/tools/read-only-files";
 import { detectAssistantToolIntent, executeAssistantTool } from "@/lib/tools/assistant-tools";
+import { applyAutonomyReflexIntent, detectAutonomyReflexIntent } from "@/lib/autonomy/reflex-intent";
 import { detectWriteProposalIntent, type WriteProposal } from "@/lib/tools/write-proposals";
 import type { AssistantMessage } from "@/lib/validation/assistant";
 
@@ -74,6 +81,33 @@ export async function generateAssistantReply({
   // Schedule facts and confirmations must come from storage, never model narration.
   const latestText =
     [...prepared.messages].reverse().find((item) => item.role === "user")?.content ?? "";
+  const autonomyReflexIntent = detectAutonomyReflexIntent(latestText);
+  if (autonomyReflexIntent) {
+    const content = await applyAutonomyReflexIntent(autonomyReflexIntent);
+    return {
+      mode: "tool",
+      provider: "local",
+      model: "autonomy-reflex",
+      content,
+      trimmed: prepared.trimmed,
+      inputChars: prepared.inputChars,
+      costControls,
+      memoryContextCount: memoryContext.length,
+      toolExecutions: [
+        {
+          name: `autonomy_${autonomyReflexIntent.name}`,
+          input:
+            autonomyReflexIntent.name === "snooze_all"
+              ? { durationMs: autonomyReflexIntent.durationMs }
+              : {},
+          ok: true,
+          summary: content,
+          content,
+        },
+      ],
+    };
+  }
+
   const scheduleRequest = /\b(?:remind\s+me|reminders?|timers?|schedule)\b/i.test(latestText);
   if (
     assistantToolIntent?.name.startsWith("schedule_") ||
@@ -317,17 +351,32 @@ ${toolResult.content}`
       throw new Error("OpenRouter is selected, but OPENROUTER_API_KEY is not set on the server.");
     }
 
-    const provider =
+    const provider: CloudProvider =
       preferredProvider === "openrouter" && env.OPENROUTER_API_KEY ? "openrouter" : "openai";
-    const result = await generateWithProvider({
-      provider,
-      messages: prepared.messages,
-      userName,
-      memoryContext: effectiveMemoryContext,
-      maxOutputTokens: prepared.budget.maxOutputTokens,
-      model: preferredModel,
-      env,
-    });
+
+    if (!isBackendHealthy(provider)) {
+      const cooldown = backendHealthStatus().find((entry) => entry.provider === provider);
+      throw new Error(cooldown?.reason ?? `${provider} is temporarily unavailable.`);
+    }
+
+    let result: Awaited<ReturnType<typeof generateWithProvider>>;
+    try {
+      result = await generateWithProvider({
+        provider,
+        messages: prepared.messages,
+        userName,
+        memoryContext: effectiveMemoryContext,
+        maxOutputTokens: prepared.budget.maxOutputTokens,
+        model: preferredModel,
+        env,
+      });
+    } catch (callError) {
+      markBackendUnhealthy(
+        provider,
+        callError instanceof Error ? callError.message : "provider failed"
+      );
+      throw callError;
+    }
 
     return {
       mode: "provider",
@@ -345,7 +394,7 @@ ${toolResult.content}`
   } catch (error) {
     const reason = error instanceof Error ? error.message : "provider failed";
 
-    if (preferredProvider === "openai" && env.OPENROUTER_API_KEY) {
+    if (preferredProvider === "openai" && env.OPENROUTER_API_KEY && isBackendHealthy("openrouter")) {
       try {
         const result = await generateWithProvider({
           provider: "openrouter",
@@ -369,7 +418,11 @@ ${toolResult.content}`
           toolExecutions,
           writeProposal,
         };
-      } catch {
+      } catch (fallbackError) {
+        markBackendUnhealthy(
+          "openrouter",
+          fallbackError instanceof Error ? fallbackError.message : "provider failed"
+        );
         throw new Error(reason);
       }
     }

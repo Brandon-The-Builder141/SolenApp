@@ -4,6 +4,7 @@ import { generateAssistantReply } from "@/lib/ai/assistant";
 import { localAssistantFallback } from "@/lib/ai/fallback";
 import { generateWithOpenAI } from "@/lib/ai/openai";
 import { checkHourlyLimit, resetAssistantRateLimitsForTests } from "@/lib/ai/rate-limit";
+import { resetBackendHealthForTests } from "@/lib/ai/backend-health";
 import { buildSolenSystemPrompt } from "@/lib/ai/solen-persona";
 import { assistantRequestSchema } from "@/lib/validation/assistant";
 
@@ -47,6 +48,7 @@ const ORIGINAL_ENV = { ...process.env };
 afterEach(() => {
   process.env = { ...ORIGINAL_ENV };
   resetAssistantRateLimitsForTests();
+  resetBackendHealthForTests();
   responseCreateMock.mockClear();
   ollamaMock.mockClear();
 });
@@ -312,6 +314,30 @@ describe("Solen persona and fallback", () => {
         reasoning: { effort: "low" },
       })
     );
+  });
+
+  it("skips a straight repeat call to a provider that just failed and goes to local fallback", async () => {
+    process.env.OPENAI_API_KEY = "sk-test";
+    responseCreateMock.mockRejectedValueOnce(new Error("OpenAI is down"));
+
+    const first = await generateAssistantReply({
+      messages: [{ role: "user", content: "Hey there." }],
+      providerAllowed: true,
+      preferredProvider: "openai",
+    });
+    expect(first.provider).toBe("ollama");
+    expect(first.fallbackFrom).toBe("OpenAI is down");
+    expect(responseCreateMock).toHaveBeenCalledTimes(1);
+
+    const second = await generateAssistantReply({
+      messages: [{ role: "user", content: "Hey again." }],
+      providerAllowed: true,
+      preferredProvider: "openai",
+    });
+    expect(second.provider).toBe("ollama");
+    expect(second.fallbackFrom).toBe("OpenAI is down");
+    // The cooldown means the second call never re-hits the provider that just failed.
+    expect(responseCreateMock).toHaveBeenCalledTimes(1);
   });
 
   it("maps OpenAI response usage into Solen usage fields", async () => {

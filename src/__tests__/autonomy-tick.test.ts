@@ -7,6 +7,14 @@ import { loadPressureState, savePressureState } from "@/lib/autonomy/local-store
 import { recordChatObservation, loadAutonomyEvidence } from "@/lib/autonomy/evidence-store";
 import { recordPressureDismissal, setUserBusy, snoozePressureTopic } from "@/lib/autonomy/pressure";
 import { readAutonomyLog } from "@/lib/autonomy/observation-log";
+import { drainUnreadAutonomyMessages } from "@/lib/autonomy/outbox";
+
+const generateWithOllamaMock = vi.hoisted(() =>
+  // Generic by default so existing "no delivery" tests keep their old meaning:
+  // the quality filter rejects this on both attempts.
+  vi.fn(async () => ({ content: "Just checking in, hope you're doing well." }))
+);
+vi.mock("@/lib/ai/ollama", () => ({ generateWithOllama: generateWithOllamaMock }));
 
 let directory: string;
 const original = { ...process.env };
@@ -20,6 +28,10 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  generateWithOllamaMock.mockClear();
+  generateWithOllamaMock.mockImplementation(async () => ({
+    content: "Just checking in, hope you're doing well.",
+  }));
   process.env = { ...original };
   await rm(directory, { recursive: true, force: true });
 });
@@ -91,11 +103,56 @@ describe("observation-only autonomy endpoint", () => {
     expect(state.contributions).toEqual([]);
     expect(state.lastSpokenAtMs).toBeUndefined();
     expect(state.energy).toBe(1);
+    expect(body.delivered).toBe(0);
+    expect(await drainUnreadAutonomyMessages()).toEqual([]);
     await POST();
     expect((await loadPressureState()).pressures).toEqual(state.pressures);
     expect(
       JSON.parse(await readFile(path.join(directory, "schedules.json"), "utf8")).items[0].active
     ).toBe(true);
+  });
+  it("delivers a message that passes the quality filter and discharges pressure", async () => {
+    await overdueReminder();
+    generateWithOllamaMock.mockImplementation(async () => ({
+      content: "I noticed review project is still sitting there overdue — want to knock it out?",
+    }));
+    vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const body = await (await POST()).json();
+    expect(body.observationOnly).toBe(false);
+    expect(body.delivered).toBe(1);
+
+    const log = await readAutonomyLog();
+    expect(log.some((entry) => entry.event === "autonomy.delivered")).toBe(true);
+
+    const state = await loadPressureState();
+    expect(state.contributions).toHaveLength(1);
+    expect(state.lastSpokenAtMs).toBe(Date.now());
+
+    const outbox = await drainUnreadAutonomyMessages();
+    expect(outbox).toHaveLength(1);
+    expect(outbox[0]).toMatchObject({
+      topic: "review project",
+      bucket: "follow_up",
+      content: "I noticed review project is still sitting there overdue — want to knock it out?",
+    });
+  });
+  it("retries generation once with the rejection reason before giving up", async () => {
+    await overdueReminder();
+    generateWithOllamaMock
+      .mockImplementationOnce(async () => ({ content: "Hope you're doing well!" }))
+      .mockImplementationOnce(async () => ({
+        content: "I'm still thinking about that review project you haven't touched.",
+      }));
+    vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const body = await (await POST()).json();
+    expect(body.delivered).toBe(1);
+    expect(generateWithOllamaMock).toHaveBeenCalledTimes(2);
+    const secondCallArgs = generateWithOllamaMock.mock.calls[1] as unknown as [
+      { messages: { content: string }[] },
+    ];
+    expect(secondCallArgs[0].messages[0].content).toContain("Your last attempt was rejected");
   });
   it("logs suppression during default quiet hours even with enough pressure", async () => {
     vi.setSystemTime(new Date(2026, 8, 7, 23, 30));

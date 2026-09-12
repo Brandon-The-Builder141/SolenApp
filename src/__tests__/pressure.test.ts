@@ -223,12 +223,48 @@ describe("pressure correctness", () => {
     expect(original.userBusy).toBeUndefined();
   });
 
+  it("blocks non-urgent proposals for 30 minutes after user activity, with an urgent exception", () => {
+    const state = ingestPressureSignal(createPressureState(), signal, 2000);
+    const options = { lastUserActivityMs: 2000 };
+    expect(evaluatePressureProposal(state, proposal, 2000, options).reasons).toContain(
+      "user_recently_active"
+    );
+    expect(
+      evaluatePressureProposal(state, { ...proposal, urgent: true }, 2000, options).allowed
+    ).toBe(true);
+    const after = 2000 + 30 * 60000;
+    expect(evaluatePressureProposal(state, proposal, after, options).allowed).toBe(true);
+  });
+
+  it("caps contributions per bucket at 2 per rolling 24 hours, with an urgent exception", () => {
+    let state = ingestPressureSignal(createPressureState(), signal, 2000);
+    state = recordPressureContribution(state, { ...proposal, contentKey: "first" }, 2000);
+    state = ingestPressureSignal(state, { ...signal, key: "plan-2" }, 3000);
+    state = recordPressureContribution(state, { ...proposal, contentKey: "second" }, 3000);
+    state = ingestPressureSignal(state, { ...signal, key: "plan-3" }, 4000);
+
+    const decision = evaluatePressureProposal(state, { ...proposal, contentKey: "third" }, 4000);
+    expect(decision.reasons).toContain("daily_cap_reached");
+    expect(
+      evaluatePressureProposal(state, { ...proposal, contentKey: "third", urgent: true }, 4000)
+        .allowed
+    ).toBe(true);
+
+    const tomorrow = 4000 + 24 * 3600000;
+    expect(
+      evaluatePressureProposal(state, { ...proposal, contentKey: "third" }, tomorrow).reasons
+    ).not.toContain("daily_cap_reached");
+  });
+
   it("validates new configurations and durations", () => {
     const state = createPressureState();
     expect(() => isWithinQuietHours({ startHour: NaN, endHour: 7 }, 2000)).toThrow(RangeError);
     expect(
       evaluatePressureProposal(state, proposal, 2000, { quietHours: { startHour: 24, endHour: 7 } })
         .allowed
+    ).toBe(false);
+    expect(
+      evaluatePressureProposal(state, proposal, 2000, { lastUserActivityMs: NaN }).allowed
     ).toBe(false);
     expect(() => snoozePressureTopic(state, "planning", null, -1, 2000)).toThrow(RangeError);
     expect(() => recordPressureDismissal(state, proposal, 2000, Infinity)).toThrow(RangeError);

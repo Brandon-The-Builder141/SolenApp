@@ -1,11 +1,40 @@
-# Observation-only autonomy loop
+# Autonomy loop
 
 Electron calls POST /api/autonomy/tick immediately on startup and every three
 minutes (`pollAutonomy`). Quit clears the timer. The endpoint reads evidence,
 ingests all three adapters' candidates, evaluates one candidate per bucket/topic
-(highest adapter relevance), saves state, and appends JSON lines to the persistent
-`.solen/autonomy-log.jsonl` plus the Next.js server console. No LLM, notification, chat injection, or contribution recording
-occurs. Allowed proposals can log again on later ticks: no delivery has occurred.
+(highest adapter relevance), and saves state.
+
+When a candidate's gate passes (`autonomy.would_notify`), the tick now attempts
+delivery: `lib/autonomy/message-generator.ts` asks the local model for a short,
+first-person, topic-grounded message, then runs it through
+`filterProactiveMessage` — reject empty/too-short/too-long, no first-person
+voice, third-person self-reference ("Solen thinks..."), a generic-opener
+denylist ("just checking in", "hope you're doing well", ...), or no lexical
+overlap with the topic or recent user messages. A rejected first attempt is
+retried once with the rejection reason fed back into the prompt; a second
+rejection gives up for this tick (logged as `autonomy.generation_rejected`,
+pressure is left untouched so it can try again next tick). A generation error
+is logged as `autonomy.generation_failed` and likewise does not consume
+pressure. Only a message that clears the filter is queued
+(`lib/autonomy/outbox.ts`, `.solen/autonomy-outbox.json`) and discharges
+pressure via `recordPressureContribution` — logged as `autonomy.delivered`.
+
+`chat-view.tsx` also ticks the loop itself: it calls `POST /api/autonomy/tick`
+on mount and every 3 minutes, the same cadence Electron uses, so autonomy works
+with the web app alone and no desktop wrapper running. `withAutonomyLock` makes
+Electron and the web app ticking concurrently safe (one waits for the other; no
+double delivery), so nothing changes if both happen to be open. Independently,
+it polls `POST /api/autonomy/notifications` every 30 seconds to drain the
+outbox and inject delivered messages into the chat as Solen's own turn, with an
+`autonomy_proactive_message` tool receipt — this drain interval is decoupled
+from the tick interval so a message queued by Electron still surfaces quickly.
+
+All decision logging described below is unchanged. Delivery adds new JSONL
+events (`autonomy.delivered`, `autonomy.generation_rejected`,
+`autonomy.generation_failed`) on top of `autonomy.would_notify` /
+`autonomy.suppressed`. Allowed proposals whose message failed generation can
+log `would_notify` again on later ticks: no delivery occurred for that attempt.
 
 Records contain event (`autonomy.would_notify` or `autonomy.suppressed`),
 observationOnly, timestampMs, topic, bucket, contentKey, pressure, threshold,
@@ -14,9 +43,21 @@ local diagnostic data. The JSONL file survives server restarts independently of 
 Successful tick summaries and stage-specific failures are also persisted.
 
 Default quiet hours are 23:00-07:00 in the server host's local timezone. Missing
-userBusy defaults to false. A future settings endpoint should acquire the same
-pressure-tick lock, load state, apply setUserBusy, and save it. The engine's own
-rules, thresholds and signatures are unchanged.
+userBusy defaults to false. The engine's own rules, thresholds and signatures
+are unchanged.
+
+Chat messages are checked against `detectAutonomyReflexIntent`
+(`lib/autonomy/reflex-intent.ts`) before anything reaches a model: unambiguous
+phrasing ("I'm busy", "I'm free now", "stop bugging me", "leave me alone for
+30 minutes") applies `setUserBusy`/`snoozePressureTopic` directly under the
+same pressure-tick lock the tick uses, and replies without a provider call.
+Snoozing applies to every bucket; there is no per-bucket chat command yet.
+
+Each tick also passes the chat journal's `lastInteractionAtMs` as
+`lastUserActivityMs`, suppressing non-urgent proposals for 30 minutes after the
+user's last message (`user_recently_active`), and each bucket independently caps
+at 2 contributions per rolling 24 hours (`daily_cap_reached`), both bypassed only
+by `urgent` proposals.
 
 ## Files and data
 

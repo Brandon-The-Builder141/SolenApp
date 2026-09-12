@@ -46,6 +46,8 @@ export interface QuietHours {
 }
 export interface PressureEvaluationOptions {
   quietHours?: QuietHours;
+  /** Epoch ms of the user's last message/interaction, independent of when Solen last spoke. */
+  lastUserActivityMs?: number;
 }
 export interface PressureDismissal {
   bucket: PressureBucket;
@@ -182,6 +184,9 @@ const RELEASE_FRACTION: Record<PressureBucket, number> = {
   follow_up: 0.65,
 };
 
+const USER_ACTIVITY_QUIET_MS = 30 * 60 * 1000;
+const DAILY_CONTRIBUTION_CAP_PER_BUCKET = 2;
+
 export function createPressureState(): PressureState {
   return {
     pressures: { attention: 0, concern: 0, planning: 0, follow_up: 0 },
@@ -247,6 +252,7 @@ export function evaluatePressureProposal(
   if (
     !Number.isFinite(new Date(nowMs).getTime()) ||
     (options.quietHours !== undefined && !validQuietHours(options.quietHours)) ||
+    (options.lastUserActivityMs !== undefined && !Number.isFinite(options.lastUserActivityMs)) ||
     !Object.hasOwn(DEFAULT_PRESSURE_THRESHOLDS, proposal.bucket) ||
     typeof proposal.topic !== "string" ||
     !proposal.topic.trim() ||
@@ -280,6 +286,12 @@ export function evaluatePressureProposal(
   if (!proposal.urgent && options.quietHours && isWithinQuietHours(options.quietHours, nowMs))
     reasons.push("quiet_hours");
   if (!proposal.urgent && next.userBusy) reasons.push("user_busy");
+  if (
+    !proposal.urgent &&
+    options.lastUserActivityMs !== undefined &&
+    nowMs - options.lastUserActivityMs < USER_ACTIVITY_QUIET_MS
+  )
+    reasons.push("user_recently_active");
   if (
     (next.dismissals ?? []).some(
       (entry) =>
@@ -315,6 +327,14 @@ export function evaluatePressureProposal(
     )
   ) {
     reasons.push("same point was already made");
+  }
+  if (
+    !proposal.urgent &&
+    next.contributions.filter(
+      (entry) => entry.bucket === proposal.bucket && nowMs - entry.spokenAtMs < 24 * HOUR
+    ).length >= DAILY_CONTRIBUTION_CAP_PER_BUCKET
+  ) {
+    reasons.push("daily_cap_reached");
   }
 
   return {

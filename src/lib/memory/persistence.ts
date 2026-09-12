@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ApprovedMemoryCandidate } from "@/lib/validation/memory";
 import type { EpisodeKind, EvidenceKind, MemorySource } from "@/types/domain";
+import { prepareSemanticMemoryWrite } from "@/lib/memory/dedup";
 
 type Client = SupabaseClient;
 
@@ -150,6 +151,96 @@ async function commitEpisode({
   return { kind: "episode", id: data.id };
 }
 
+async function findMergeableSemanticMemory({
+  client,
+  userId,
+  candidate,
+}: {
+  client: Client;
+  userId: string;
+  candidate: ApprovedMemoryCandidate;
+}) {
+  const { data, error } = await client
+    .from("semantic_memories")
+    .select("id, statement, category, confidence, evidence_count")
+    .eq("user_id", userId)
+    .in("status", ["active", "uncertain"]);
+
+  if (error) throw error;
+
+  const existing = ((data ?? []) as Array<{
+    id: string;
+    statement: string;
+    category: string;
+    confidence: number;
+    evidence_count: number;
+  }>).filter((row) => typeof row.id === "string" && typeof row.statement === "string");
+
+  const decision = prepareSemanticMemoryWrite(existing, candidate.statement, candidate.category);
+  if (decision.action === "save") return null;
+  const match = existing.find((row) => row.id === decision.matchId);
+  if (!match) return null;
+  return { decision, match };
+}
+
+async function mergeIntoSemanticMemory({
+  client,
+  userId,
+  candidate,
+  conversationId,
+  decision,
+  match,
+}: {
+  client: Client;
+  userId: string;
+  candidate: ApprovedMemoryCandidate;
+  conversationId?: string | null;
+  decision: ReturnType<typeof prepareSemanticMemoryWrite>;
+  match: { id: string; statement: string; confidence: number; evidence_count: number };
+}): Promise<MemoryPersistenceResult> {
+  const now = new Date().toISOString();
+  const { error: updateError } = await client
+    .from("semantic_memories")
+    .update({
+      statement: decision.mergedStatement ?? match.statement,
+      confidence: Math.max(match.confidence, candidate.confidence),
+      evidence_count: match.evidence_count + 1,
+      last_confirmed_at: now,
+    })
+    .eq("id", match.id)
+    .eq("user_id", userId);
+
+  if (updateError) throw updateError;
+
+  const { error: evidenceError } = await client.from("memory_evidence").insert({
+    memory_id: match.id,
+    kind: evidenceKindForCandidate(candidate),
+    detail: {
+      candidate_id: candidate.id,
+      candidate_source: candidate.source,
+      conversation_id: conversationId ?? null,
+      reason: candidate.reason,
+    },
+  });
+
+  if (evidenceError) throw evidenceError;
+
+  const { error: auditError } = await client.from("audit_events").insert({
+    user_id: userId,
+    action: "memory.merge",
+    entity_type: "semantic_memory",
+    entity_id: match.id,
+    detail: {
+      candidate_id: candidate.id,
+      action: decision.action,
+      similarity: decision.similarity,
+    },
+  });
+
+  if (auditError) throw auditError;
+  return { kind: "semantic_memory", id: match.id };
+}
+
 async function commitSemanticMemory({
   client,
   userId,
@@ -161,6 +252,18 @@ async function commitSemanticMemory({
   candidate: ApprovedMemoryCandidate;
   conversationId?: string | null;
 }): Promise<MemoryPersistenceResult> {
+  const mergeable = await findMergeableSemanticMemory({ client, userId, candidate });
+  if (mergeable) {
+    return mergeIntoSemanticMemory({
+      client,
+      userId,
+      candidate,
+      conversationId,
+      decision: mergeable.decision,
+      match: mergeable.match,
+    });
+  }
+
   const now = new Date().toISOString();
   const { data, error } = await client
     .from("semantic_memories")
