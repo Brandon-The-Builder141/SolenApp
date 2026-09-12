@@ -88,7 +88,7 @@ describe("applyAutonomyReflexIntent", () => {
   it("persists a snooze across every bucket", async () => {
     await applyAutonomyReflexIntent({ name: "snooze_all", durationMs: 60_000 }, 1_000);
     const state = await loadPressureState();
-    expect(state.snoozes).toHaveLength(4);
+    expect(state.snoozes).toHaveLength(5);
     expect(state.snoozes?.every((entry) => entry.topic === null && entry.untilMs === 61_000)).toBe(
       true
     );

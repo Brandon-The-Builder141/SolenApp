@@ -3,6 +3,7 @@ import {
   adaptReminderSignals,
   adaptStalledConversationSignals,
   adaptRepeatedUnresolvedSignals,
+  adaptIdleConnectionSignals,
   type ConversationEvidence,
 } from "@/lib/autonomy/signal-adapters";
 import type { LocalScheduleItem } from "@/lib/scheduling/local-calendar";
@@ -155,6 +156,52 @@ describe("repeated unresolved adapter", () => {
     expect(
       adaptRepeatedUnresolvedSignals(
         history.map((item) => ({ ...item, createdAtMs: now + DAY })),
+        topics,
+        now
+      )
+    ).toEqual([]);
+  });
+});
+
+describe("idle connection adapter", () => {
+  const reminders = { schedules: [], notifications: [], lastInteractionAtMs: now - 3 * HOUR };
+
+  it("proposes a casual connection signal after a couple hours of silence with a real topic", () => {
+    const [item] = adaptIdleConnectionSignals(reminders, history, topics, now);
+    expect(item.signal.bucket).toBe("connection");
+    expect(item.proposal.topic).toBe("solen");
+    expect(item.proposal.relevance).toBeGreaterThanOrEqual(0.64);
+    expect(item.signal.maxAgeMs).toBe(24 * HOUR);
+  });
+
+  it("does not fire before the idle threshold or without a real topic", () => {
+    expect(
+      adaptIdleConnectionSignals(
+        { ...reminders, lastInteractionAtMs: now - HOUR },
+        history,
+        topics,
+        now
+      )
+    ).toEqual([]);
+    expect(adaptIdleConnectionSignals(reminders, history, [], now)).toEqual([]);
+  });
+
+  it("does not fire without a recorded last interaction or with stale/future evidence", () => {
+    expect(
+      adaptIdleConnectionSignals({ schedules: [], notifications: [] }, history, topics, now)
+    ).toEqual([]);
+    expect(
+      adaptIdleConnectionSignals(
+        { ...reminders, lastInteractionAtMs: now + HOUR },
+        history,
+        topics,
+        now
+      )
+    ).toEqual([]);
+    expect(
+      adaptIdleConnectionSignals(
+        { ...reminders, lastInteractionAtMs: now - 30 * DAY },
+        history,
         topics,
         now
       )

@@ -154,15 +154,37 @@ describe("observation-only autonomy endpoint", () => {
     ];
     expect(secondCallArgs[0].messages[0].content).toContain("Your last attempt was rejected");
   });
-  it("logs suppression during default quiet hours even with enough pressure", async () => {
+  it("does not suppress late at night: there is no fixed quiet-hours clock", async () => {
     vi.setSystemTime(new Date(2026, 8, 7, 23, 30));
     await overdueReminder();
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    generateWithOllamaMock.mockImplementation(async () => ({
+      content: "I noticed review project is still overdue, want a hand with it?",
+    }));
+    vi.spyOn(console, "log").mockImplementation(() => {});
     const body = await (await POST()).json();
     expect(body.decisions[0].pressure).toBeGreaterThan(body.decisions[0].threshold);
-    expect(body.decisions[0].event).toBe("autonomy.suppressed");
-    expect(body.decisions[0].reasons).toContain("quiet_hours");
-    expect(log.mock.calls.every(([entry]) => !String(entry).includes("would_notify"))).toBe(true);
+    expect(body.decisions[0].event).toBe("autonomy.would_notify");
+    expect(body.decisions[0].reasons).not.toContain("quiet_hours");
+  });
+  it("dreams instead of delivering once the user has been away past the threshold", async () => {
+    await recordChatObservation("Working on review project", "conversation-a");
+    vi.setSystemTime(new Date(Date.now() + 8 * 60 * 60 * 1000));
+    await overdueReminder();
+    generateWithOllamaMock.mockImplementation(async () => ({
+      content: "I keep circling back to review project, wondering how it's actually going.",
+    }));
+    vi.spyOn(console, "log").mockImplementation(() => {});
+
+    const body = await (await POST()).json();
+    expect(body.delivered).toBe(0);
+    expect(body.dreamed).toBeGreaterThan(0);
+
+    const log = await readAutonomyLog();
+    expect(log.some((entry) => entry.event === "autonomy.dreamed")).toBe(true);
+    expect(await drainUnreadAutonomyMessages()).toEqual([]);
+
+    const state = await loadPressureState();
+    expect(state.contributions.length).toBeGreaterThan(0);
   });
   it("round-trips busy state, dismissals and snoozes", async () => {
     const proposal = {

@@ -256,6 +256,28 @@ describe("pressure correctness", () => {
     ).not.toContain("daily_cap_reached");
   });
 
+  it("caps the casual connection bucket at 4 per day, more room than problem-driven buckets", () => {
+    const connectionProposal = { ...proposal, bucket: "connection" as const };
+    let state = createPressureState();
+    for (let i = 0; i < 4; i += 1) {
+      state = ingestPressureSignal(
+        state,
+        { ...signal, bucket: "connection", key: `connect-${i}` },
+        1000 * i
+      );
+      state = recordPressureContribution(
+        state,
+        { ...connectionProposal, contentKey: `contribution-${i}` },
+        1000 * i
+      );
+    }
+    state = ingestPressureSignal(state, { ...signal, bucket: "connection", key: "connect-5" }, 4000);
+
+    expect(
+      evaluatePressureProposal(state, { ...connectionProposal, contentKey: "fifth" }, 4000).reasons
+    ).toContain("daily_cap_reached");
+  });
+
   it("validates new configurations and durations", () => {
     const state = createPressureState();
     expect(() => isWithinQuietHours({ startHour: NaN, endHour: 7 }, 2000)).toThrow(RangeError);

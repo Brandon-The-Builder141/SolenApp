@@ -36,10 +36,11 @@ function result(
   relevance: number,
   weight: number,
   sourceIds: string[],
-  reason: string
+  reason: string,
+  maxAgeMs: number = 7 * DAY
 ): AdaptedPressure {
   return {
-    signal: { key, bucket, topic, createdAtMs, confidence, weight, maxAgeMs: 7 * DAY },
+    signal: { key, bucket, topic, createdAtMs, confidence, weight, maxAgeMs },
     proposal: {
       bucket,
       topic,
@@ -246,4 +247,49 @@ export function adaptRepeatedUnresolvedSignals(
       ),
     ];
   });
+}
+
+const IDLE_CONNECTION_THRESHOLD = 2 * HOUR;
+
+/**
+ * Connection: a casual, low-stakes urge to check in or share a thought during a quiet stretch —
+ * not a task nudge. Eligible after a couple hours of silence; actual cadence beyond that is set
+ * by the daily cap and the shared 45-minute "recently spoke" cooldown, not by this threshold.
+ * Only fires when there is a real recurring topic to ground the message in.
+ */
+export function adaptIdleConnectionSignals(
+  reminders: ReminderEvidence,
+  messages: ConversationEvidence[],
+  topics: TopicKeywords[],
+  nowMs: number
+): AdaptedPressure[] {
+  if (!Number.isFinite(nowMs)) return [];
+  const lastInteractionAtMs = reminders.lastInteractionAtMs;
+  if (!validTime(lastInteractionAtMs ?? NaN, nowMs)) return [];
+
+  const idleMs = nowMs - lastInteractionAtMs!;
+  if (idleMs < IDLE_CONNECTION_THRESHOLD || idleMs - IDLE_CONNECTION_THRESHOLD > 7 * DAY) return [];
+
+  const topic = topics[0];
+  if (!topic || !normalized(topic.topic)) return [];
+
+  const recentUserMessageIds = messages
+    .filter((message) => message.role === "user" && validTime(message.createdAtMs, nowMs))
+    .slice(-5)
+    .map((message) => message.id);
+
+  return [
+    result(
+      "connection",
+      normalized(topic.topic),
+      keyFor("connection", normalized(topic.topic)),
+      lastInteractionAtMs! + IDLE_CONNECTION_THRESHOLD,
+      0.75,
+      0.7,
+      3.5,
+      recentUserMessageIds,
+      `No user activity for over ${Math.round(idleMs / HOUR)}h; last known focus was "${topic.topic}". This is a casual, low-stakes check-in, idea, or tip, not a task nudge.`,
+      24 * HOUR
+    ),
+  ];
 }

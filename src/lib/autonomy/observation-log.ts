@@ -4,7 +4,11 @@ import { autonomyDirectory, withAutonomyLock } from "./local-store";
 import type { AutonomyDecisionLog } from "./tick";
 
 export interface AutonomyDeliveryLog {
-  event: "autonomy.delivered" | "autonomy.generation_rejected" | "autonomy.generation_failed";
+  event:
+    | "autonomy.delivered"
+    | "autonomy.dreamed"
+    | "autonomy.generation_rejected"
+    | "autonomy.generation_failed";
   observationOnly: boolean;
   timestampMs: number;
   topic: string;

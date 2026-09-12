@@ -1,4 +1,4 @@
-export type PressureBucket = "attention" | "concern" | "planning" | "follow_up";
+export type PressureBucket = "attention" | "concern" | "planning" | "follow_up" | "connection";
 
 export interface PressureSignal {
   key: string;
@@ -168,6 +168,7 @@ export const DEFAULT_PRESSURE_THRESHOLDS: Record<PressureBucket, number> = {
   concern: 0.72,
   planning: 0.62,
   follow_up: 0.66,
+  connection: 0.55,
 };
 
 const DECAY_PER_HOUR: Record<PressureBucket, number> = {
@@ -175,6 +176,7 @@ const DECAY_PER_HOUR: Record<PressureBucket, number> = {
   concern: 0.22,
   planning: 0.3,
   follow_up: 0.26,
+  connection: 0.2,
 };
 
 const RELEASE_FRACTION: Record<PressureBucket, number> = {
@@ -182,14 +184,23 @@ const RELEASE_FRACTION: Record<PressureBucket, number> = {
   concern: 0.55,
   planning: 0.62,
   follow_up: 0.65,
+  connection: 0.8,
 };
 
 const USER_ACTIVITY_QUIET_MS = 30 * 60 * 1000;
-const DAILY_CONTRIBUTION_CAP_PER_BUCKET = 2;
+// Connection has room to speak up more than once across a quiet day; the 45-minute
+// "recently spoke" cooldown (see below) is what actually paces it, not this cap.
+const DAILY_CONTRIBUTION_CAP_PER_BUCKET: Record<PressureBucket, number> = {
+  attention: 2,
+  concern: 2,
+  planning: 2,
+  follow_up: 2,
+  connection: 4,
+};
 
 export function createPressureState(): PressureState {
   return {
-    pressures: { attention: 0, concern: 0, planning: 0, follow_up: 0 },
+    pressures: { attention: 0, concern: 0, planning: 0, follow_up: 0, connection: 0 },
     signals: [],
     contributions: [],
     energy: 1,
@@ -332,7 +343,7 @@ export function evaluatePressureProposal(
     !proposal.urgent &&
     next.contributions.filter(
       (entry) => entry.bucket === proposal.bucket && nowMs - entry.spokenAtMs < 24 * HOUR
-    ).length >= DAILY_CONTRIBUTION_CAP_PER_BUCKET
+    ).length >= DAILY_CONTRIBUTION_CAP_PER_BUCKET[proposal.bucket]
   ) {
     reasons.push("daily_cap_reached");
   }

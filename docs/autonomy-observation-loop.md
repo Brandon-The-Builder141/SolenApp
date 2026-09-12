@@ -42,9 +42,56 @@ reasons, sourceIds and evidenceReason. These logs contain topic labels; they are
 local diagnostic data. The JSONL file survives server restarts independently of console redirection.
 Successful tick summaries and stage-specific failures are also persisted.
 
-Default quiet hours are 23:00-07:00 in the server host's local timezone. Missing
-userBusy defaults to false. The engine's own rules, thresholds and signatures
-are unchanged.
+There is no fixed quiet-hours clock. `evaluatePressureProposal`'s `quietHours`
+option still exists and is fully tested, but `runAutonomyTick` no longer
+supplies a default — presence is inferred from actual silence
+(`lastUserActivityMs`), never the time of day. Missing userBusy defaults to
+false. The engine's own rules, thresholds and signatures are otherwise
+unchanged.
+
+## Away and dreaming
+
+Past `AWAY_AFTER_MS` (7 hours) of no recorded user activity, the tick treats
+the user as asleep or away and stops trying to reach them directly. A
+proposal that clears the pressure gate during this window is diverted to
+`lib/autonomy/dream-generator.ts` instead of `message-generator.ts`: a
+private, first-person reflection with a looser filter (`filterDreamThought`
+only rejects too-short/too-long text and third-person self-reference — no
+generic-opener denylist, no required topic overlap, since it is never sent to
+the user directly). A dream that passes is appended to
+`lib/autonomy/dream-log.ts` (`.solen/autonomy-dreams.json`) and discharges
+pressure via `recordPressureContribution`, logged as `autonomy.dreamed`. A
+dream that fails the filter twice or errors logs
+`autonomy.generation_rejected` / `autonomy.generation_failed` exactly like the
+awake path, and pressure is left untouched to retry next tick. Undefined
+`lastUserActivityMs` (no interaction history at all) is never treated as
+away — there is no baseline to infer absence from.
+
+Every real chat turn (`/api/assistant/route.ts`) calls
+`takeUnsurfacedDreamsForChat` before generating a reply: up to two
+never-surfaced dreams are folded into the memory context as "private thought
+while you were away," then marked surfaced so they are not repeated. This is
+how a dream can come up naturally in conversation without being a forced,
+separate message. Independently, `GET /api/autonomy/dreams` lists the full
+history (read-only, never mutates) for the Dreams section under the Memory
+tab (`components/memory/dream-log.tsx`) — a dream already mentioned in chat
+still shows there, tagged "Mentioned."
+
+A fifth pressure bucket, `connection`, covers casual outreach that isn't tied
+to a problem: a check-in, a passing idea, or a tip. `adaptIdleConnectionSignals`
+(`lib/autonomy/signal-adapters.ts`) proposes one after just a couple hours of
+no user activity, and only when there is a real recurring topic to ground it
+in — nothing fires from idle time alone. Its signal expires after 24 hours
+(vs. 7 days for the other adapters), so it naturally re-arms rather than
+needing a bespoke schedule. Its own daily cap is 4 (vs. 2 for the
+problem-driven buckets), deliberately higher: this bucket is meant to be able
+to speak up more than once across a quiet stretch. Actual pacing beyond the
+2-hour eligibility window comes from the shared 45-minute "recently spoke"
+cooldown and the message-quality filter, not from a long idle requirement.
+This is the only bucket meant to fire without something being wrong, and its
+thresholds are deliberately looser than the others — tune the cap or the idle
+window in `signal-adapters.ts`/`pressure.ts` directly if it's still too quiet
+or too chatty.
 
 Chat messages are checked against `detectAutonomyReflexIntent`
 (`lib/autonomy/reflex-intent.ts`) before anything reaches a model: unambiguous

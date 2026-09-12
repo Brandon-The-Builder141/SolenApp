@@ -14,6 +14,7 @@ import {
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { assistantRequestSchema } from "@/lib/validation/assistant";
 import { recordChatObservation } from "@/lib/autonomy/evidence-store";
+import { takeUnsurfacedDreamsForChat } from "@/lib/autonomy/dream-log";
 import { registerWriteProposal } from "@/lib/tools/write-proposal-store";
 
 function clientKey(request: NextRequest, userId?: string) {
@@ -66,8 +67,13 @@ export async function POST(request: NextRequest) {
     memoryItems = [];
   }
   const persistedMemoryContext = localMemoryContext(memoryItems, 20);
+  // Weave in anything Solen privately thought about while the user was away, then mark it surfaced.
+  const dreams = observationMessage ? await takeUnsurfacedDreamsForChat().catch(() => []) : [];
+  const dreamContext = dreams.map(
+    (dream) => `Private thought while you were away (mention it naturally if relevant, don't recite it verbatim): ${dream.content}`
+  );
   const memoryContext = [
-    ...new Set([...persistedMemoryContext, ...parsed.data.localMemoryContext]),
+    ...new Set([...persistedMemoryContext, ...dreamContext, ...parsed.data.localMemoryContext]),
   ].slice(0, 20);
   const budget = getAssistantBudget();
   const limit = flags.aiConfigured

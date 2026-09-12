@@ -4,7 +4,7 @@ import { z } from "zod";
 import { withLocalFileLock, writeAtomicJson } from "@/lib/storage/local-file";
 import { createPressureState, type PressureState } from "./pressure";
 
-const bucket = z.enum(["attention", "concern", "planning", "follow_up"]);
+const bucket = z.enum(["attention", "concern", "planning", "follow_up", "connection"]);
 const finite = z.number().finite();
 const label = z.string().trim().min(1);
 const stateSchema = z.object({
@@ -13,6 +13,7 @@ const stateSchema = z.object({
     concern: finite.min(0).max(1),
     planning: finite.min(0).max(1),
     follow_up: finite.min(0).max(1),
+    connection: finite.min(0).max(1),
   }),
   signals: z.array(
     z.object({
@@ -73,9 +74,13 @@ export async function withAutonomyLock<T>(name: string, task: () => Promise<T>):
 
 export async function loadPressureState(): Promise<PressureState> {
   const value = await readLocalJson("pressure-state.json");
-  return value === undefined
-    ? { ...createPressureState(), userBusy: false }
-    : stateSchema.parse(value);
+  if (value === undefined) return { ...createPressureState(), userBusy: false };
+  // Backfill buckets added after this file was last written, e.g. "connection" — not corruption.
+  const record = value as { pressures?: Record<string, number> };
+  return stateSchema.parse({
+    ...record,
+    pressures: { ...createPressureState().pressures, ...record.pressures },
+  });
 }
 export async function savePressureState(state: PressureState): Promise<void> {
   await writeLocalJson("pressure-state.json", stateSchema.parse(state));
