@@ -1,26 +1,33 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Moon, Sun } from "lucide-react";
+import { Palette } from "lucide-react";
 import { useTheme } from "next-themes";
+import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 
+const THEME_ORDER = ["rgb-glass", "aurora-glass", "ember-glass", "dark"];
+
 export function ThemeToggle() {
-  const { resolvedTheme, setTheme } = useTheme();
-  const [mounted, setMounted] = useState(false);
+  const { theme, setTheme } = useTheme();
+  const currentIndex = THEME_ORDER.indexOf(theme ?? "rgb-glass");
+  const nextTheme = THEME_ORDER[(currentIndex + 1) % THEME_ORDER.length] ?? "rgb-glass";
 
-  useEffect(() => setMounted(true), []);
-
-  const isDark = mounted && resolvedTheme === "dark";
+  useEffect(() => {
+    if (theme && !THEME_ORDER.includes(theme)) {
+      setTheme("rgb-glass");
+    }
+  }, [setTheme, theme]);
 
   return (
     <Button
       variant="ghost"
       size="icon"
-      aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
-      onClick={() => setTheme(isDark ? "light" : "dark")}
+      aria-label="Switch visual theme"
+      title="Switch visual theme"
+      onClick={() => setTheme(nextTheme)}
+      className="bg-white/[0.045] ring-1 ring-white/8 hover:bg-white/[0.09]"
     >
-      {isDark ? <Sun className="size-5" /> : <Moon className="size-5" />}
+      <Palette className="size-5" />
     </Button>
   );
 }

@@ -66,12 +66,7 @@ export interface Message {
 // ---- Pressure -------------------------------------------------------------
 
 export type PressureMode =
-  | "conversational"
-  | "decompression"
-  | "direct"
-  | "planning"
-  | "supportive"
-  | "guided";
+  "conversational" | "decompression" | "direct" | "planning" | "supportive" | "guided";
 
 export interface PressureScore {
   value: number; // 0..100 (higher = more pressure)
@@ -94,11 +89,7 @@ export interface PressureSnapshot {
 
 export type MemoryStatus = "active" | "uncertain" | "superseded" | "rejected";
 export type MemorySource =
-  | "user"
-  | "assistant_observation"
-  | "assistant_infer"
-  | "import"
-  | "correction";
+  "user" | "assistant_observation" | "assistant_infer" | "import" | "correction";
 export type PrivacyScope = "private" | "household_shared";
 export type MemoryCategory =
   | "preference"
@@ -115,21 +106,10 @@ export type MemoryCategory =
   | "other";
 
 export type EpisodeKind =
-  | "conversation"
-  | "session"
-  | "cooking"
-  | "workout"
-  | "coding"
-  | "routine"
-  | "event"
-  | "other";
+  "conversation" | "session" | "cooking" | "workout" | "coding" | "routine" | "event" | "other";
 
 export type EvidenceKind =
-  | "explicit_confirmation"
-  | "user_statement"
-  | "assistant_observation"
-  | "import"
-  | "correction";
+  "explicit_confirmation" | "user_statement" | "assistant_observation" | "import" | "correction";
 
 /** What happened. Stored only for meaningful events, never per-message. */
 export interface Episode {
@@ -146,22 +126,23 @@ export interface Episode {
 /** What it means. Requires explicit confirmation or repeated evidence. */
 export interface SemanticMemory {
   id: string;
-  user_id: string;
-  household_id: string | null;
+  userId: string;
+  householdId: string | null;
   statement: string;
   category: MemoryCategory;
   source: MemorySource;
   status: MemoryStatus;
   confidence: number; // 0..100
-  supporting_episode_ids: string[];
-  evidence_count: number;
-  first_observed_at: string;
-  last_confirmed_at: string;
-  privacy_scope: PrivacyScope;
-  superseded_by: string | null;
+  supportingEpisodeIds: string[];
+  evidenceCount: number;
+  firstObservedAt: string;
+  lastConfirmedAt: string | null;
+  privacyScope: PrivacyScope;
+  supersededBy: string | null;
   notes: string | null;
-  created_at: string;
-  updated_at: string;
+  pinnedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface MemoryEvidence {
@@ -211,13 +192,7 @@ export interface Timer {
 // ---- Guided sessions ------------------------------------------------------
 
 export type SessionType =
-  | "cooking"
-  | "workout"
-  | "coding"
-  | "cleaning"
-  | "routine"
-  | "meal_prep"
-  | "custom";
+  "cooking" | "workout" | "coding" | "cleaning" | "routine" | "meal_prep" | "custom";
 
 export type SessionStatus = "idle" | "active" | "paused" | "completed" | "cancelled";
 export type StepStatus = "waiting" | "current" | "done" | "skipped";
@@ -258,11 +233,7 @@ export interface SessionStep {
 // ---- Meals / groceries ----------------------------------------------------
 
 export type GroceryStatus =
-  | "confirmed_available"
-  | "probably_available"
-  | "running_low"
-  | "out"
-  | "unknown";
+  "confirmed_available" | "probably_available" | "running_low" | "out" | "unknown";
 
 export interface GroceryItem {
   id: string;

@@ -21,7 +21,12 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      <NextThemesProvider attribute="class" defaultTheme="dark" enableSystem>
+      <NextThemesProvider
+        attribute="class"
+        defaultTheme="rgb-glass"
+        themes={["rgb-glass", "aurora-glass", "ember-glass", "dark"]}
+        enableSystem
+      >
         {children}
         <Toaster position="top-center" />
       </NextThemesProvider>

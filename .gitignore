@@ -21,8 +21,14 @@
 /build
 
 # misc
+/.solen/
+/.solen-test/
+*.err.log
+*.out.log
+*-verification.png
 .DS_Store
 *.pem
+.claude/
 
 # debug
 npm-debug.log*

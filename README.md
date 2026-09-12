@@ -4,7 +4,7 @@ Solen is a persistent, memory-driven personal companion. Its job is to
 remove mental load — the user should feel lighter after interacting with
 Solen, not busier.
 
-**Core philosophy:** *Now → What happened → What it means.* Solen is the
+**Core philosophy:** _Now → What happened → What it means._ Solen is the
 part of the user's life that remembers things so they do not have to.
 
 This is a real application, not a demo. There is no mock production data:
@@ -21,14 +21,17 @@ states for Phase 1. See [Build phases](#build-phases) below.
   shadcn/ui, Zod, Lucide, TanStack Query, Zustand, XState
 - **Backend/data:** Supabase (PostgreSQL, Auth, Row Level Security),
   pgvector-ready memory schema; Vercel-compatible
-- **AI:** OpenRouter (free models by default; never silently switches to paid)
-- **Voice:** Fish Audio (server-side keys; only spoken text is sent)
-- **Orb:** React Three Fiber + Three.js (planned Phase 4; not yet installed)
+- **AI:** Local Ollama first, OpenRouter/OpenAI optional, local tool routing,
+  and request caps
+- **Voice:** Browser mic input and spoken replies; fuller voice mode is still a
+  later phase
+- **Orb:** CSS-rendered companion orb with stateful motion
+- **Desktop:** Electron wrapper for tray presence while the local web app runs
 
 ## Getting started
 
-Prerequisites: Node.js 20+, npm, a Supabase project, an OpenRouter API key
-(optional until AI chat is built), a Fish Audio API key (optional).
+Prerequisites: Node.js 20+, npm, a Supabase project, an OpenAI API key
+(optional until cloud AI chat is needed), a Fish Audio API key (optional).
 
 ```bash
 npm install
@@ -44,6 +47,19 @@ npx supabase db push
 npm run dev
 ```
 
+For desktop presence, start the web app first, then run the Electron wrapper:
+
+```bash
+npm run dev
+npm run dev:desktop
+```
+
+For local reminder checks outside the browser, keep the scheduler running:
+
+```bash
+npm run dev:scheduler
+```
+
 ### Environment variables
 
 See `.env.example`. Public values are read by the browser; provider keys are
@@ -52,15 +68,17 @@ never be bundled into the client.
 
 ## Scripts
 
-| Command | Purpose |
-| --- | --- |
-| `npm run dev` | Next.js dev server |
-| `npm run build` | Production build |
-| `npm run lint` | ESLint |
-| `npm run typecheck` | `tsc --noEmit` |
-| `npm run test` | Vitest (unit tests) |
-| `npm run format` | Prettier write |
-| `npm run format:check` | Prettier check |
+| Command                | Purpose             |
+| ---------------------- | ------------------- |
+| `npm run dev`          | Next.js dev server  |
+| `npm run dev:desktop`  | Electron tray wrapper |
+| `npm run dev:scheduler` | Local reminder scheduler |
+| `npm run build`        | Production build    |
+| `npm run lint`         | ESLint              |
+| `npm run typecheck`    | `tsc --noEmit`      |
+| `npm run test`         | Vitest (unit tests) |
+| `npm run format`       | Prettier write      |
+| `npm run format:check` | Prettier check      |
 
 ## Architecture
 
@@ -97,9 +115,13 @@ Key principles:
   status, supporting episodes, evidence count, first/last observed, privacy
   scope, superseded-by). Episodic → semantic promotion requires explicit
   user confirmation **or** repeated evidence. Corrections are append-only.
-- **Provider abstractions.** `lib/ai` (OpenRouter) and `lib/voice`
-  (Fish Audio) are behind typed providers so models can be swapped. Keys are
-  read server-side only.
+- **Provider abstractions.** `lib/ai` (OpenAI preferred, OpenRouter optional)
+  and `lib/voice` (Fish Audio) are behind typed providers so models can be
+  swapped. Keys are read server-side only.
+- **Cost controls first.** Assistant requests are trimmed to bounded recent
+  context, output tokens are capped, and hourly request limits apply before
+  any provider call. Without `OPENAI_API_KEY` or `OPENROUTER_API_KEY`, chat uses
+  deterministic local fallback instead of spending money.
 
 ## Database
 
@@ -125,7 +147,7 @@ private data (weight, emotional check-ins, private memories) is owner-only.
   real empty states.
 - **Phase 2 — memory:** CRUD, correction/provenance, memory UI.
 - **Phase 3 — chat:** conversation shell, persona behavior, pressure engine,
-  OpenRouter provider.
+  OpenAI provider, optional OpenRouter fallback, persisted conversations.
 - **Phase 4 — orb:** shader orb, states, theme system.
 - **Phase 5 — guided sessions:** session engine, timers, Presence Mode.
 - **Phase 6 — groceries/meals/recipes/cooking.**
@@ -139,11 +161,14 @@ Validation after each phase: `npm run lint`, `npm run typecheck`,
 
 ## Security
 
-- Provider keys are server-side only (`OPENROUTER_API_KEY`,
+- Provider keys are server-side only (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`,
   `FISH_AUDIO_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`) — never in the browser.
 - All AI input/output is Zod-validated. The model can propose actions, but
   every side effect runs through authenticated server code under RLS.
 - No arbitrary AI SQL; no arbitrary AI HTTP requests.
+- File access, voice calls, and listening modes require explicit permission
+  surfaces before tools are connected. Solen should preview intended writes,
+  show visible listening state, and keep transcripts deletable.
 - Account deletion and data export are planned as server-side maintenance
   operations via the service-role client (Phase 10).
 

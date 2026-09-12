@@ -11,20 +11,6 @@ export function BottomNav() {
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
 
-          if (!item.available) {
-            return (
-              <div
-                key={item.label}
-                title={`${item.label} — coming next`}
-                aria-label={`${item.label} (coming next)`}
-                className="flex flex-1 cursor-not-allowed flex-col items-center justify-center gap-1 text-muted-foreground/50"
-              >
-                <Icon className="size-5" />
-                <span className="text-[11px]">{item.label}</span>
-              </div>
-            );
-          }
-
           return (
             <Link
               key={item.label}

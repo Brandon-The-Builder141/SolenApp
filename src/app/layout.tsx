@@ -17,6 +17,11 @@ export const metadata: Metadata = {
   title: "Solen",
   description: "Solen remembers so you do not have to.",
   metadataBase: new URL("https://solen.app"),
+  icons: {
+    icon: "/solen-icon.svg",
+    shortcut: "/solen-icon.svg",
+    apple: "/solen-icon.svg",
+  },
 };
 
 export const viewport: Viewport = {
